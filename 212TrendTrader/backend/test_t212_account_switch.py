@@ -1,0 +1,125 @@
+"""Account switching and live adapter fault tests. All broker calls use fake transports."""
+import copy
+import json
+from pathlib import Path
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+import t212_account_control as c
+import t212_demo_execution as demo
+import t212_live_execution as live
+
+ACCOUNT={'id':123,'currency':'GBP','totalValue':90.04,'cash':{'availableToTrade':90.04},'investments':{'currentValue':0.,'realizedProfitLoss':-207.69,'unrealizedProfitLoss':0.}}
+
+class ControlTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory();root=Path(self.tmp.name)
+        self.patches=[patch.object(c,'ROOT',root/'control'),patch.object(c,'LIVE',root/'live'),patch.object(c,'PRACTICE',root/'practice'),patch.object(c,'BASE',root/'source')]
+        for p in self.patches:p.start()
+        c.BASE.mkdir();(c.BASE/'ok.py').write_text('pass\n')
+        import hashlib
+        c.atomic(c.ROOT/'release.json',{'live_tests_passed':True,'source_hashes':{'ok.py':hashlib.sha256(b'pass\n').hexdigest()}})
+        self.cfg={'account_id':'123','host':live.LIVE_BASE,'initial_capital_gbp':90.04,'initial_realized_profit_gbp':-207.69,'enabled':False}
+        c.atomic(c.LIVE/'config.json',self.cfg);self.cache(ACCOUNT)
+    def tearDown(self):
+        for p in reversed(self.patches):p.stop()
+        self.tmp.cleanup()
+    def cache(self,account,**changes):
+        value={'received_at':time.time(),'snapshot':{'summary':copy.deepcopy(account),'positions':[],'pending_orders':[]}}
+        value.update(changes);c.atomic(c.LIVE/'account-cache.json',value)
+    def test_default_practice(self):
+        self.assertTrue(c.entries_allowed('practice'));self.assertFalse(c.entries_allowed('live'))
+    def test_live_requires_consent_and_worker_acknowledgement(self):
+        with self.assertRaises(c.ControlError):c.request_mode('live',0)
+        s=c.request_mode('live',0,True)
+        self.assertEqual(s['active_mode'],'practice');self.assertFalse(c.entries_allowed('practice'));self.assertFalse(c.entries_allowed('live'))
+        self.assertFalse(c.read(c.LIVE/'config.json')['enabled'])
+        c.acknowledge();self.assertTrue(c.entries_allowed('live'));self.assertTrue(c.read(c.LIVE/'config.json')['ever_activated'])
+        c.request_mode('practice',1);self.assertFalse(c.entries_allowed('live'))
+        c.acknowledge();self.assertTrue(c.entries_allowed('practice'))
+        self.assertTrue(c.read(c.LIVE/'config.json')['enabled']) # management survives a switch
+    def test_stale_revision_rejected(self):
+        c.request_mode('paused',0)
+        with self.assertRaises(c.ControlError):c.request_mode('live',0,True)
+    def test_stale_or_error_cache_blocks_activation(self):
+        self.cache(ACCOUNT,received_at=time.time()-121)
+        self.assertFalse(c.readiness()['ready'])
+        self.cache(ACCOUNT,error='HTTPError');self.assertFalse(c.readiness()['ready'])
+    def test_unowned_initial_positions_block_activation(self):
+        self.cache(ACCOUNT);cache=c.read(c.LIVE/'account-cache.json');cache['snapshot']['positions']=[{'quantity':1}];c.atomic(c.LIVE/'account-cache.json',cache)
+        self.assertFalse(c.readiness()['ready'])
+    def test_source_change_blocks_activation(self):
+        (c.BASE/'ok.py').write_text('changed\n');self.assertFalse(c.readiness()['ready'])
+    def test_extra_deposits_cannot_increase_budget(self):
+        account=copy.deepcopy(ACCOUNT);account['totalValue']=1090.04;account['cash']['availableToTrade']=1090.04
+        bounded=c.budget_account(account,self.cfg)
+        self.assertAlmostEqual(bounded['totalValue'],90.04);self.assertAlmostEqual(bounded['cash']['availableToTrade'],90.04)
+    def test_profits_compound_and_losses_reduce_budget(self):
+        account=copy.deepcopy(ACCOUNT);account['totalValue']=110.04;account['cash']['availableToTrade']=110.04;account['investments']['realizedProfitLoss']+=20
+        self.assertAlmostEqual(c.budget_account(account,self.cfg)['totalValue'],110.04)
+        account['totalValue']=80.04;account['cash']['availableToTrade']=80.04;account['investments']['realizedProfitLoss']-=30
+        self.assertAlmostEqual(c.budget_account(account,self.cfg)['totalValue'],80.04)
+    def test_funding_increase_requires_deposited_cash(self):
+        with self.assertRaises(c.ControlError):c.set_funding(200,0)
+        account=copy.deepcopy(ACCOUNT);account['totalValue']=200;account['cash']['availableToTrade']=200;self.cache(account)
+        c.set_funding(200,0);cfg=c.read(c.LIVE/'config.json')
+        self.assertAlmostEqual(c.budget_account(account,cfg)['totalValue'],200)
+        c.set_funding(50,1);self.assertAlmostEqual(c.budget_account(account,c.read(c.LIVE/'config.json'))['totalValue'],50)
+    def test_nonfinite_and_bad_account_rejected(self):
+        with self.assertRaises(c.ControlError):c.set_funding(float('nan'),0)
+        account=copy.deepcopy(ACCOUNT);account['id']=456
+        with self.assertRaises(c.ControlError):c.budget_account(account,self.cfg)
+
+class LiveAdapterTests(unittest.TestCase):
+    def client(self,transport,write=True):
+        return live.LiveClient('test','secret',writes_enabled=write,expected_account_id='123',transport=transport,pace_seconds=0)
+    def test_hosts_remain_isolated(self):
+        with self.assertRaises(demo.DemoError):demo.DemoClient('x','y',base_url=live.LIVE_BASE)
+        with self.assertRaises(live.LiveError):live.LiveClient('x','y',base_url=demo.DEMO_BASE)
+    def test_writes_require_verification_and_pin(self):
+        calls=[];client=self.client(lambda *args:calls.append(args))
+        with self.assertRaises(live.LiveError):client.request('POST','/equity/orders/market',{})
+        self.assertEqual(calls,[])
+    def test_wrong_account_cannot_write(self):
+        client=self.client(lambda *args:dict(ACCOUNT,id=456))
+        with self.assertRaises(live.LiveError):client.verify()
+        self.assertIsNone(client._verified)
+    def test_read_only_client_refuses_order(self):
+        client=self.client(lambda *args:ACCOUNT,False);client.verify()
+        with self.assertRaises(live.LiveError):client.request('POST','/equity/orders/market',{})
+    def test_uncertain_write_is_never_replayed(self):
+        calls=[]
+        def transport(method,path,body):
+            if method=='GET':return ACCOUNT
+            calls.append((method,path,body));raise TimeoutError()
+        client=self.client(transport);client.verify()
+        with tempfile.TemporaryDirectory() as tmp:
+            j=live.Journal(Path(tmp)/'journal.sqlite')
+            try:
+                for _ in range(2):
+                    with self.assertRaises(live.UncertainSubmission):j.order(client,'buy','AAPL_US_EQ',.01)
+                self.assertEqual(len(calls),1)
+            finally:j.close()
+    def test_stop_order_and_owned_cancel_use_same_journal(self):
+        calls=[]
+        def transport(method,path,body):
+            calls.append((method,path,body))
+            if method=='GET':return ACCOUNT
+            return {'id':10,'status':'NEW'} if method=='POST' else {}
+        client=self.client(transport);client.verify()
+        with tempfile.TemporaryDirectory() as tmp:
+            j=live.Journal(Path(tmp)/'journal.sqlite')
+            try:
+                first=j.order(client,'stop','AAPL_US_EQ',-.01,'stop',100,time_validity='GOOD_TILL_CANCEL')
+                repeat=j.order(client,'stop','AAPL_US_EQ',-.01,'stop',100,time_validity='GOOD_TILL_CANCEL')
+                self.assertEqual(first['broker_id'],repeat['broker_id'])
+                j.cancel(client,'cancel','stop')
+                self.assertEqual(sum(v[0]=='POST' for v in calls),1)
+                self.assertEqual(calls[-1][1],'/equity/orders/10')
+            finally:j.close()
+    def test_history_cannot_escape_host(self):
+        for path in ['https://live.trading212.com/api/v0/equity/history/orders?limit=50','//evil.test/equity/history/orders?limit=50','/equity/history/orders?limit=50&cursor=1&cursor=2']:
+            with self.assertRaises(live.LiveError):live.normalise_history_path(path)
+
+if __name__=='__main__':unittest.main()

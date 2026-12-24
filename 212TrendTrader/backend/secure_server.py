@@ -17,3 +17,6 @@ async def require_backend_token(request: Request, call_next):
         return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
 
     return await call_next(request)
+
+from t212_account_api import router as account_router
+app.include_router(account_router)
