@@ -34,7 +34,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
-private const val BASE = "https://trendtrader212.duckdns.org"
+private const val BASE = "https://tom212trader.duckdns.org"
 private val http = OkHttpClient.Builder()
     .callTimeout(90, TimeUnit.SECONDS)
     .followRedirects(false)

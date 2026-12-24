@@ -32,7 +32,7 @@ jobs:
 
       - name: Verify account isolation and switching
         working-directory: 212TrendTrader/backend
-        run: python3 -m unittest test_t212_account_switch -v
+        run: python3 -m unittest test_t212_account_switch test_duckdns_updater -v
 
       - name: Make Gradle executable
         run: chmod +x gradlew
