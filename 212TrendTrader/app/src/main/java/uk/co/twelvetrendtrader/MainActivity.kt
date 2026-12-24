@@ -160,7 +160,7 @@ private fun AiApp() {
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 account?.optString("error")?.takeIf { it.isNotBlank() && it != "null" }?.let {
-                    Text("Last broker refresh failed. Displayed values may be older.", color = MaterialTheme.colorScheme.error)
+                    Text(account?.optString("error_detail")?.takeIf { detail -> detail.isNotBlank() && detail != "null" } ?: "Last broker refresh failed. Displayed values may be older.", color = MaterialTheme.colorScheme.error)
                 }
                 notice?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             }
@@ -174,7 +174,8 @@ private fun AiApp() {
                     }
                     val profit = summary?.number("unrealized_profit")
                     Text("Open profit/loss ${money(profit)}", color = if ((profit ?: 0.0) >= 0) good else MaterialTheme.colorScheme.error)
-                    Text("${positions.size} broker holdings · ${account?.optInt("pending_orders", 0) ?: 0} pending orders")
+                    val pending = account?.number("pending_orders")?.toInt()?.toString() ?: "unknown"
+                    Text("${positions.size} broker holdings · $pending pending orders")
                     if (viewed == "live") {
                         HorizontalDivider()
                         Text("AI funding approved: ${money(account?.number("authorised_funding_gbp"))}")

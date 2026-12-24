@@ -1,6 +1,7 @@
 """One scheduler coordinates both accounts. Never abandon an owned position on a switch."""
 import json
 import time
+from urllib.error import HTTPError
 import t212_account_control as c
 
 def refresh_account(mode):
@@ -14,7 +15,17 @@ def refresh_account(mode):
         client=d.LiveClient(credentials['T212_LIVE_API_KEY'],credentials.get('T212_LIVE_API_SECRET',''),credentials['T212_LIVE_AUTH_MODE'],expected_account_id=cfg.get('account_id'))
     else:raise c.ControlError('Unknown account')
     try:
-        snapshot=client.snapshot()
+        summary=client.verify();positions=client.request('GET','/equity/positions')
+        if not isinstance(positions,list):raise c.ControlError('Invalid broker positions')
+        try:orders=client.request('GET','/equity/orders')
+        except HTTPError as exc:
+            if exc.code!=403:raise
+            snapshot={'summary':summary,'positions':positions,'pending_orders':None}
+            c.atomic(root/'account-cache.json',{'snapshot':snapshot,'received_at':time.time(),'error':'order_read_permission_denied',
+                'error_detail':'Trading 212 API key needs permission to read orders before live AI trading can be enabled.'})
+            return
+        if not isinstance(orders,list):raise c.ControlError('Invalid broker orders')
+        snapshot={'summary':summary,'positions':positions,'pending_orders':orders}
         c.atomic(root/'account-cache.json',{'snapshot':snapshot,'received_at':time.time(),'error':None})
     except Exception as exc:
         cache=c.read(root/'account-cache.json',{})

@@ -66,6 +66,23 @@ class ControlTests(unittest.TestCase):
         c.set_funding(200,0);cfg=c.read(c.LIVE/'config.json')
         self.assertAlmostEqual(c.budget_account(account,cfg)['totalValue'],200)
         c.set_funding(50,1);self.assertAlmostEqual(c.budget_account(account,c.read(c.LIVE/'config.json'))['totalValue'],50)
+    def test_missing_order_permission_preserves_balance_but_blocks_live(self):
+        import t212_account_worker as worker
+        from urllib.error import HTTPError
+        class ReadClient:
+            def verify(self):return copy.deepcopy(ACCOUNT)
+            def request(self,method,path):
+                if path=='/equity/positions':return []
+                raise HTTPError('https://live.trading212.com',403,'Forbidden',{},None)
+        credentials={'T212_LIVE_API_KEY':'test','T212_LIVE_API_SECRET':'secret','T212_LIVE_AUTH_MODE':'basic'}
+        with patch.object(live,'load_live_credentials',return_value=credentials),patch.object(live,'LiveClient',return_value=ReadClient()):
+            worker.refresh_account('live')
+        self.assertFalse(c.readiness()['ready'])
+        self.assertIn('permission',c.readiness()['reason'])
+        view=c.account_view('live')
+        self.assertAlmostEqual(view['summary']['total_value'],90.04)
+        self.assertIsNone(view['pending_orders'])
+
     def test_nonfinite_and_bad_account_rejected(self):
         with self.assertRaises(c.ControlError):c.set_funding(float('nan'),0)
         with self.assertRaises(c.ControlError):c.set_funding(.001,0)

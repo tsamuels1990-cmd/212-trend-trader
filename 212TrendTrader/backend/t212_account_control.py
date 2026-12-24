@@ -88,7 +88,7 @@ def readiness():
         cached=read(LIVE/'account-cache.json',{})
         if not 0<=time.time()-cached.get('received_at',0)<=120:
             raise ControlError('Refresh the live account check before switching')
-        if cached.get('error'):raise ControlError('Live account check failed')
+        if cached.get('error'):raise ControlError(cached.get('error_detail') or 'Live account check failed')
         snap=cached['snapshot'];budget_account(snap['summary'],cfg)
         if not cfg.get('ever_activated'):
             if snap['positions'] or snap['pending_orders']:raise ControlError('Initial live account must have no existing holdings or orders')
@@ -131,7 +131,7 @@ def account_view(mode):
     root=PRACTICE if mode=='practice' else LIVE
     cache=read(root/'account-cache.json',{})
     result={'mode':mode,'received_at':cache.get('received_at'),'error':cache.get('error'),
-            'worker':read(root/'status.json',{}),'positions':[],
+            'worker':read(root/'status.json',{}),'positions':[],'error_detail':cache.get('error_detail'),
             'stale':not 0<=time.time()-cache.get('received_at',0)<=900}
     snap=cache.get('snapshot')
     if snap:
@@ -144,7 +144,7 @@ def account_view(mode):
             result['positions'].append({'ticker':p.get('ticker') or instrument.get('ticker'),
                 'name':instrument.get('name'),'quantity':p.get('quantity'),'price':p.get('currentPrice'),
                 'value':wallet.get('currentValue'),'profit':wallet.get('unrealizedProfitLoss')})
-        result['pending_orders']=len(snap['pending_orders'])
+        result['pending_orders']=len(snap['pending_orders']) if isinstance(snap.get('pending_orders'),list) else None
         result['account_fingerprint']=hashlib.sha256(str(summary['id']).encode()).hexdigest()[:12]
     ledger=read(root/'ledger.json',{'active':[],'completed':[]})
     result['active_cycles']=len(ledger['active']);result['completed_cycles']=len(ledger['completed'])
