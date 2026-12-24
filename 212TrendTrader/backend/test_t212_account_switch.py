@@ -83,6 +83,49 @@ class ControlTests(unittest.TestCase):
         self.assertAlmostEqual(view['summary']['total_value'],90.04)
         self.assertIsNone(view['pending_orders'])
 
+    def test_credentials_are_saved_privately_after_get_checks_only(self):
+        import t212_account_credentials as credentials
+        calls=[]
+        class ReadClient:
+            def snapshot(self):return {'summary':copy.deepcopy(ACCOUNT),'positions':[],'pending_orders':[]}
+            def request(self,method,path):
+                calls.append((method,path))
+                return {'items':[]} if 'history' in path else [{'id':1}]
+        target=c.LIVE.parent/'.env.live'
+        with patch.object(live,'CONFIG',target),patch.object(live,'LiveClient',return_value=ReadClient()) as factory:
+            result=credentials.save_credentials('new-key','new-secret',0)
+            factory.assert_called_once_with('new-key','new-secret',writes_enabled=False,expected_account_id='123')
+        self.assertTrue(result['saved']);self.assertEqual(target.stat().st_mode & 0o777,0o600)
+        self.assertTrue(all(method=='GET' for method,path in calls))
+        self.assertNotIn('new-secret',str(result));self.assertNotIn('new-key',str(result))
+        self.assertFalse(c.read(c.LIVE/'config.json')['enabled']);self.assertTrue(c.entries_allowed('practice'))
+        self.assertFalse(result['order_write_permissions_tested'])
+
+    def test_bad_credentials_never_replace_existing_key(self):
+        import t212_account_credentials as credentials
+        from urllib.error import HTTPError
+        target=c.LIVE.parent/'.env.live';target.parent.mkdir(parents=True,exist_ok=True);target.write_text('old-credentials')
+        class Forbidden:
+            def snapshot(self):raise HTTPError('https://live.trading212.com',403,'Forbidden',{},None)
+        with patch.object(live,'CONFIG',target),patch.object(live,'LiveClient',return_value=Forbidden()):
+            with self.assertRaises(c.ControlError):credentials.save_credentials('new-key','new-secret',0)
+        self.assertEqual(target.read_text(),'old-credentials');self.assertEqual(c.state()['revision'],0)
+
+    def test_new_key_for_another_account_is_rejected(self):
+        import t212_account_credentials as credentials
+        class OtherAccount:
+            def snapshot(self):return {'summary':dict(ACCOUNT,id=456),'positions':[],'pending_orders':[]}
+        with patch.object(live,'LiveClient',return_value=OtherAccount()):
+            with self.assertRaises(c.ControlError):credentials.save_credentials('new-key','new-secret',0)
+
+    def test_credentials_reject_stale_revision_and_line_breaks(self):
+        import t212_account_credentials as credentials
+        with self.assertRaises(c.ControlError):credentials.save_credentials('key','secret\nINJECT=yes',0)
+        c.request_mode('paused',0)
+        with patch.object(live,'LiveClient') as factory:
+            with self.assertRaises(c.ControlError):credentials.save_credentials('key','secret',0)
+            factory.assert_not_called()
+
     def test_nonfinite_and_bad_account_rejected(self):
         with self.assertRaises(c.ControlError):c.set_funding(float('nan'),0)
         with self.assertRaises(c.ControlError):c.set_funding(.001,0)

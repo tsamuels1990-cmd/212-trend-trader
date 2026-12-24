@@ -1,4 +1,4 @@
-"""Isolated Trading 212 demo connector and durable submission journal. No live-host support."""
+"""Fixed-origin live connector and durable journal, with explicit write enablement."""
 import base64
 from decimal import Decimal,InvalidOperation
 import hashlib
@@ -33,8 +33,8 @@ def config_status(path=CONFIG):
             'host':LIVE_BASE,'live_orders_enabled':False,'broker_execution_verified':False}
 
 def load_live_credentials(path=CONFIG):
-    # Dedicated practice file only. Never read the existing live-account .env.
-    if not path.exists():raise LiveError('Separate demo credentials are not configured')
+    # Dedicated live runtime credentials only; never read practice credentials.
+    if not path.exists():raise LiveError('Separate live credentials are not configured')
     allowed={'T212_LIVE_API_KEY','T212_LIVE_API_SECRET','T212_LIVE_AUTH_MODE','T212_LIVE_ACCOUNT_ID','T212_LIVE_WRITES_ENABLED'}
     values={}
     with path.open() as f:
@@ -44,7 +44,7 @@ def load_live_credentials(path=CONFIG):
     key=values.get('T212_LIVE_API_KEY','');secret=values.get('T212_LIVE_API_SECRET','')
     mode=values.get('T212_LIVE_AUTH_MODE')
     if not key or mode not in ('basic','legacy') or (mode=='basic' and not secret):
-        raise LiveError('Incomplete demo authentication configuration')
+        raise LiveError('Incomplete live authentication configuration')
     if any(c in key+secret for c in '\r\n'):raise LiveError('Invalid credential format')
     return values
 

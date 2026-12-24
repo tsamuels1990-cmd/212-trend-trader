@@ -5,6 +5,8 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
@@ -13,6 +15,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -32,6 +37,8 @@ import java.util.concurrent.TimeUnit
 private const val BASE = "https://trendtrader212.duckdns.org"
 private val http = OkHttpClient.Builder()
     .callTimeout(90, TimeUnit.SECONDS)
+    .followRedirects(false)
+    .followSslRedirects(false)
     .addInterceptor { chain -> chain.proceed(chain.request().newBuilder()
         .header("X-API-Key", BuildConfig.BACKEND_API_TOKEN).build()) }
     .build()
@@ -76,6 +83,7 @@ private fun AiApp() {
     var busy by remember { mutableStateOf(false) }
     var liveDialog by remember { mutableStateOf(false) }
     var budgetDialog by remember { mutableStateOf(false) }
+    var apiDialog by remember { mutableStateOf(false) }
     var budgetText by remember { mutableStateOf("") }
     var dialogRevision by remember { mutableIntStateOf(0) }
     var notice by remember { mutableStateOf<String?>(null) }
@@ -178,6 +186,9 @@ private fun AiApp() {
                     Text("${positions.size} broker holdings · $pending pending orders")
                     if (viewed == "live") {
                         HorizontalDivider()
+                        OutlinedButton(enabled = !busy && control != null, onClick = {
+                            dialogRevision = control!!.getInt("revision"); apiDialog = true
+                        }) { Text("API setup") }
                         Text("AI funding approved: ${money(account?.number("authorised_funding_gbp"))}")
                         Text("AI budget with returns: ${money(account?.number("ai_equity_budget_gbp"))}")
                         Text("Profits can be reinvested automatically. Approve extra funding after depositing it in Trading 212.", style = MaterialTheme.typography.bodySmall)
@@ -214,6 +225,11 @@ private fun AiApp() {
             }
         }
     }
+    if (apiDialog) ApiSetupDialog(revision = dialogRevision, onDismiss = { apiDialog = false }, onSaved = {
+        apiDialog = false
+        notice = "API key saved on the server. Read permissions verified; no test orders were sent."
+        scope.launch { load(viewed) }
+    })
     if (liveDialog) AlertDialog(onDismissRequest = { liveDialog = false }, title = { Text("Enable real-money AI trading?") },
         text = { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("The AI will choose, buy and sell stocks in your live Trading 212 account using its approved budget. Your capital can lose value.")
@@ -242,4 +258,40 @@ private fun AiApp() {
                 } catch (e: Exception) { error = e.message ?: "Budget change failed" } finally { busy = false }
             }
         }) { Text("Approve funding") } }, dismissButton = { TextButton(onClick = { budgetDialog = false }) { Text("Cancel") } })
+}
+
+
+@Composable
+private fun ApiSetupDialog(revision: Int, onDismiss: () -> Unit, onSaved: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var key by remember { mutableStateOf("") }
+    var secret by remember { mutableStateOf("") }
+    var saving by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    AlertDialog(onDismissRequest = { if (!saving) onDismiss() },
+        properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+        title = { Text("Trading 212 live API setup") },
+        text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Use a LIVE-account key with access to account data, holdings, orders, order history and instrument data. Enable placing and cancelling orders for automated trading.")
+            Text("The key is sent over HTTPS and stored privately on your server. It is not saved on your phone. Checks only read data and do not place orders.", style = MaterialTheme.typography.bodySmall)
+            OutlinedTextField(value = key, onValueChange = { key = it }, enabled = !saving,
+                label = { Text("API key") }, visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false), singleLine = true)
+            OutlinedTextField(value = secret, onValueChange = { secret = it }, enabled = !saving,
+                label = { Text("API secret") }, visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false), singleLine = true)
+            if (saving) { LinearProgressIndicator(Modifier.fillMaxWidth()); Text("Checking read permissions. This can take about a minute.") }
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        } },
+        confirmButton = { TextButton(enabled = !saving && key.isNotBlank() && secret.isNotBlank(), onClick = {
+            saving = true; error = null
+            scope.launch {
+                try {
+                    api("/ai/credentials", JSONObject().put("api_key", key).put("api_secret", secret).put("revision", revision))
+                    key = ""; secret = ""; onSaved()
+                } catch (e: Exception) { error = e.message ?: "Could not save the API key" }
+                finally { saving = false }
+            }
+        }) { Text("Check and save") } },
+        dismissButton = { TextButton(enabled = !saving, onClick = { key = ""; secret = ""; onDismiss() }) { Text("Cancel") } })
 }

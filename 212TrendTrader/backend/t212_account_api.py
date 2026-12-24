@@ -1,6 +1,6 @@
 """Authenticated app controls; mounted under the existing backend token middleware."""
 from fastapi import APIRouter,HTTPException
-from pydantic import BaseModel,StrictBool,StrictInt
+from pydantic import BaseModel,StrictBool,StrictInt,SecretStr
 import t212_account_control as c
 
 router=APIRouter(prefix='/ai')
@@ -46,4 +46,18 @@ class FundingRequest(BaseModel):
 @router.post('/funding')
 def funding(body:FundingRequest):
     try:return c.set_funding(body.funding_gbp,body.revision)
+    except c.ControlError as exc:raise HTTPException(status_code=409,detail=str(exc))
+
+
+class CredentialsRequest(BaseModel):
+    api_key:SecretStr
+    api_secret:SecretStr
+    revision:StrictInt
+    class Config:extra='forbid'
+
+@router.post('/credentials')
+def credentials(body:CredentialsRequest):
+    from t212_account_credentials import save_credentials
+    try:return save_credentials(body.api_key.get_secret_value(),body.api_secret.get_secret_value(),body.revision)
+    except BlockingIOError:raise HTTPException(status_code=409,detail='The AI worker is busy; wait for the current cycle and try again')
     except c.ControlError as exc:raise HTTPException(status_code=409,detail=str(exc))
