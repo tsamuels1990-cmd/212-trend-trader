@@ -167,6 +167,7 @@ def set_funding(amount,revision):
     if isinstance(amount,bool) or not isinstance(amount,(float,int)) or not math.isfinite(amount) or not 0<amount<=1000000:
         raise ControlError('Enter a positive funding amount, up to £1,000,000')
     amount=round(amount,2)
+    if amount<.01:raise ControlError('Approved funding must be at least £0.01')
     with locked():
         s=state()
         if revision!=s['revision']:raise ControlError('Settings changed; refresh and try again')

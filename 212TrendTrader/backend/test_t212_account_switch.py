@@ -68,6 +68,7 @@ class ControlTests(unittest.TestCase):
         c.set_funding(50,1);self.assertAlmostEqual(c.budget_account(account,c.read(c.LIVE/'config.json'))['totalValue'],50)
     def test_nonfinite_and_bad_account_rejected(self):
         with self.assertRaises(c.ControlError):c.set_funding(float('nan'),0)
+        with self.assertRaises(c.ControlError):c.set_funding(.001,0)
         account=copy.deepcopy(ACCOUNT);account['id']=456
         with self.assertRaises(c.ControlError):c.budget_account(account,self.cfg)
 

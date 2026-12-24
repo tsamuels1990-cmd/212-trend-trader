@@ -6,8 +6,8 @@ import t212_account_control as c
 def refresh_account(mode):
     if mode=='practice':
         import t212_demo_execution as d
-        root=c.PRACTICE;credentials=d.load_demo_credentials()
-        client=d.DemoClient(credentials['T212_DEMO_API_KEY'],credentials.get('T212_DEMO_API_SECRET',''),credentials['T212_DEMO_AUTH_MODE'])
+        root=c.PRACTICE;credentials=d.load_demo_credentials();cfg=c.read(root/'config.json',{})
+        client=d.DemoClient(credentials['T212_DEMO_API_KEY'],credentials.get('T212_DEMO_API_SECRET',''),credentials['T212_DEMO_AUTH_MODE'],expected_account_id=cfg.get('account_id'))
     elif mode=='live':
         import t212_live_execution as d
         root=c.LIVE;credentials=d.load_live_credentials();cfg=c.read(root/'config.json',{})
