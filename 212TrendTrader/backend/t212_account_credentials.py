@@ -11,7 +11,7 @@ def save_credentials(api_key,api_secret,revision):
     key=api_key.strip();secret=api_secret.strip()
     if any(not value or len(value)>1024 or any(ord(char)<33 or ord(char)>126 for char in value) for value in (key,secret)):
         raise c.ControlError('Enter a valid API key and secret without spaces or line breaks')
-    with c.locked('account-worker.lock',nonblocking=True):
+    with c.locked('live-account.lock',nonblocking=True):
         c.source_hashes()
         with c.locked():
             if revision!=c.state()['revision']:raise c.ControlError('Settings changed; refresh and try again')

@@ -30,7 +30,9 @@ def refresh(mode:str):
     if mode not in ('practice','live'):raise HTTPException(status_code=400,detail='Unknown account')
     try:
         from t212_account_worker import refresh_account
-        with c.locked('account-worker.lock',nonblocking=True):refresh_account(mode)
+        if mode=='live':refresh_account(mode)
+        else:
+            with c.locked('account-worker.lock',nonblocking=True):refresh_account(mode)
     except BlockingIOError:
         return dict(c.account_view(mode),refresh_pending=True)
     except Exception:
@@ -59,5 +61,5 @@ class CredentialsRequest(BaseModel):
 def credentials(body:CredentialsRequest):
     from t212_account_credentials import save_credentials
     try:return save_credentials(body.api_key.get_secret_value(),body.api_secret.get_secret_value(),body.revision)
-    except BlockingIOError:raise HTTPException(status_code=409,detail='The AI worker is busy; wait for the current cycle and try again')
+    except BlockingIOError:raise HTTPException(status_code=409,detail='The live account is being checked or managed; wait a moment and try again')
     except c.ControlError as exc:raise HTTPException(status_code=409,detail=str(exc))

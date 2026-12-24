@@ -1,10 +1,16 @@
 """One scheduler coordinates both accounts. Never abandon an owned position on a switch."""
 import json
 import time
+from contextlib import nullcontext
 from urllib.error import HTTPError
 import t212_account_control as c
 
 def refresh_account(mode):
+    # Live setup and reads share a live-only lock, independent of practice management.
+    with c.locked('live-account.lock',nonblocking=True) if mode=='live' else nullcontext():
+        return _refresh_account(mode)
+
+def _refresh_account(mode):
     if mode=='practice':
         import t212_demo_execution as d
         root=c.PRACTICE;credentials=d.load_demo_credentials();cfg=c.read(root/'config.json',{})
@@ -48,7 +54,10 @@ def run():
             try:
                 cfg=c.read(root/'config.json',{})
                 if mode=='practice' or cfg.get('ever_activated'):
-                    results[mode]=module.run()
+                    with c.locked('live-account.lock',nonblocking=True) if mode=='live' else nullcontext():
+                        results[mode]=module.run()
+            except BlockingIOError:
+                results[mode]={'status':'waiting_for_account_access'}
             except Exception as exc:
                 c.atomic(root/'status.json',{'status':'worker_error','error_type':type(exc).__name__,'updated_at':time.time(),'mode':mode})
                 results[mode]={'status':'worker_error','error_type':type(exc).__name__}

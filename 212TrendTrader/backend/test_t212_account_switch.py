@@ -126,6 +126,28 @@ class ControlTests(unittest.TestCase):
             with self.assertRaises(c.ControlError):credentials.save_credentials('key','secret',0)
             factory.assert_not_called()
 
+    def test_live_key_can_be_verified_while_practice_worker_is_busy(self):
+        import t212_account_credentials as credentials
+        class ReadClient:
+            def snapshot(self):return {'summary':copy.deepcopy(ACCOUNT),'positions':[],'pending_orders':[]}
+            def request(self,method,path):return {'items':[]} if 'history' in path else [{'id':1}]
+        with c.locked('account-worker.lock',nonblocking=True),patch.object(live,'CONFIG',c.LIVE.parent/'.env.live'),patch.object(live,'LiveClient',return_value=ReadClient()):
+            result=credentials.save_credentials('test-key','test-secret',0)
+        self.assertTrue(result['saved'])
+        self.assertFalse(c.read(c.LIVE/'config.json')['enabled'])
+
+    def test_live_key_setup_does_not_overlap_live_account_access(self):
+        import t212_account_credentials as credentials
+        with c.locked('live-account.lock',nonblocking=True),patch.object(live,'LiveClient') as factory:
+            with self.assertRaises(BlockingIOError):credentials.save_credentials('test-key','test-secret',0)
+            factory.assert_not_called()
+
+    def test_live_refresh_uses_the_same_account_lock_as_key_setup(self):
+        import t212_account_worker as worker
+        with c.locked('live-account.lock',nonblocking=True),patch.object(live,'load_live_credentials') as loader:
+            with self.assertRaises(BlockingIOError):worker.refresh_account('live')
+            loader.assert_not_called()
+
     def test_nonfinite_and_bad_account_rejected(self):
         with self.assertRaises(c.ControlError):c.set_funding(float('nan'),0)
         with self.assertRaises(c.ControlError):c.set_funding(.001,0)
